@@ -1,0 +1,20 @@
+# build artifacts
+backend/target/
+customer-app/dist/
+ops-app/dist/
+
+# dependencies
+customer-app/node_modules/
+ops-app/node_modules/
+
+# H2 database files
+backend/data/
+
+# IDE
+.idea/
+*.iml
+
+# logs / OS noise
+*.log
+.DS_Store
+Thumbs.db

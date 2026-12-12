@@ -1,0 +1,21 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: acko-claims-backend
+  datasource:
+    url: jdbc:h2:file:./data/claimsdb
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+
+app:
+  cors:
+    allowed-origins: http://localhost:3000, http://localhost:3001
+  seed:
+    dir: seed

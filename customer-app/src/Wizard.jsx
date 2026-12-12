@@ -1,0 +1,386 @@
+import React, { useEffect, useState } from 'react'
+import { api, money } from './api'
+
+export const REQUIRED_DOCS = {
+  accident: ['RC', 'DRIVING_LICENCE', 'REPAIR_ESTIMATE', 'PHOTOS'],
+  theft: ['RC', 'DRIVING_LICENCE', 'FIR', 'BOTH_KEYS'],
+  flood: ['RC', 'PHOTOS', 'REPAIR_ESTIMATE'],
+  glass: ['RC', 'PHOTOS', 'REPAIR_ESTIMATE'],
+}
+
+const TYPES = [
+  { id: 'accident', icon: '💥', label: 'Accident', desc: 'Collision or road accident' },
+  { id: 'theft', icon: '🚨', label: 'Theft', desc: 'Vehicle was stolen' },
+  { id: 'flood', icon: '🌊', label: 'Flood', desc: 'Water / natural calamity damage' },
+  { id: 'glass', icon: '🪟', label: 'Glass', desc: 'Cracked or broken glass' },
+]
+
+const PART_TYPES = ['metal', 'plastic', 'glass', 'paint', 'fibreglass', 'labour']
+
+const CAUSES = [
+  'collision',
+  'fire',
+  'flood',
+  'theft',
+  'glass',
+  'mechanical_breakdown',
+  'electrical_breakdown',
+  'wear_and_tear',
+]
+
+const STEP_LABELS = ['Incident', 'Garage', 'Details', 'Estimate & docs']
+
+export default function Wizard({ policy, regNo, onCancel, onFiled }) {
+  const [step, setStep] = useState(0)
+  const [garages, setGarages] = useState([])
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
+  const [result, setResult] = useState(null)
+
+  const [form, setForm] = useState({
+    claim_type: '',
+    incident_date: new Date().toISOString().slice(0, 10),
+    description: '',
+    garage_id: '',
+    cause: 'collision',
+    licence: true,
+    alcohol: false,
+    commercial: false,
+    estimate: [],
+    documents: [],
+  })
+
+  useEffect(() => {
+    api('/api/garages').then(setGarages).catch((e) => setError(e.message))
+  }, [])
+
+  const set = (patch) => setForm((f) => ({ ...f, ...patch }))
+
+  const requiredDocs = REQUIRED_DOCS[form.claim_type] || []
+  const cityGarages = garages.filter((g) => g.city === policy.city)
+  const otherGarages = garages.filter((g) => g.city !== policy.city)
+
+  const valid = [
+    !!form.claim_type && !!form.incident_date,
+    !!form.garage_id,
+    !!form.cause,
+    form.estimate.length > 0,
+  ]
+
+  const submit = async () => {
+    setSubmitting(true)
+    setError('')
+    try {
+      const claim = await api('/api/customer/claims', {
+        method: 'POST',
+        body: JSON.stringify({
+          policy_no: policy.policy_no,
+          reg_no: regNo,
+          claim_type: form.claim_type,
+          incident_date: form.incident_date,
+          reported_at: new Date().toISOString(),
+          garage_id: form.garage_id,
+          description: form.description,
+          declarations: {
+            driver_had_valid_licence: form.licence,
+            alcohol_involved: form.alcohol,
+            commercial_use: form.commercial,
+            cause: form.cause,
+          },
+          documents_submitted: form.documents,
+          estimate: form.estimate,
+        }),
+      })
+      setResult(claim)
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (result) {
+    const docsMissing = result.missing_documents || []
+    return (
+      <main className="wizard">
+        <div className="card result-card">
+          <div className="result-icon">✅</div>
+          <h1>Claim {result.claim_id} submitted</h1>
+          <p className="muted">
+            {result.policy?.holder_first_name}, we've got your {result.claim_type} claim.
+          </p>
+          <div className="result-status">
+            <span className="badge st-blue">{result.status}</span>
+            {docsMissing.length > 0 ? (
+              <p>
+                ⚠️ We still need <b>{docsMissing.join(', ')}</b> — upload them from the claim page
+                to keep things moving.
+              </p>
+            ) : (
+              <p>All documents received. Our team is reviewing your claim.</p>
+            )}
+          </div>
+          <button className="btn primary" onClick={() => onFiled(result.claim_id)}>
+            Track my claim
+          </button>
+        </div>
+      </main>
+    )
+  }
+
+  return (
+    <main className="wizard">
+      <div className="progress">
+        {STEP_LABELS.map((label, i) => (
+          <div
+            key={label}
+            className={'progress-step' + (i === step ? ' active' : '') + (i < step ? ' done' : '')}
+          >
+            <span className="progress-dot">{i < step ? '✓' : i + 1}</span>
+            <span className="progress-label">{label}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="card wizard-card">
+        <div className="wizard-policy">
+          Filing a claim for <b>{policy.vehicle.make_model}</b> · {policy.vehicle.reg_no} · policy{' '}
+          {policy.policy_no}
+        </div>
+
+        {error && <div className="banner error">{error}</div>}
+
+        {step === 0 && (
+          <div className="step">
+            <h2>What happened?</h2>
+            <div className="type-grid">
+              {TYPES.map((t) => (
+                <button
+                  key={t.id}
+                  className={'choice type-choice' + (form.claim_type === t.id ? ' selected' : '')}
+                  onClick={() => set({ claim_type: t.id, documents: [] })}
+                >
+                  <span className="type-icon">{t.icon}</span>
+                  <b>{t.label}</b>
+                  <span className="muted small">{t.desc}</span>
+                </button>
+              ))}
+            </div>
+            <label className="field">
+              When did it happen?
+              <input
+                type="date"
+                value={form.incident_date}
+                max={new Date().toISOString().slice(0, 10)}
+                onChange={(e) => set({ incident_date: e.target.value })}
+              />
+            </label>
+            <label className="field">
+              Describe what happened (a sentence is fine)
+              <textarea
+                rows={3}
+                placeholder="e.g. Rear-ended at a signal near my house."
+                value={form.description}
+                onChange={(e) => set({ description: e.target.value })}
+              />
+            </label>
+          </div>
+        )}
+
+        {step === 1 && (
+          <div className="step">
+            <h2>Where will the vehicle be repaired?</h2>
+            <p className="muted small">
+              Network garages offer cashless repair — you pay nothing upfront.
+            </p>
+            {[
+              ['Near you', cityGarages],
+              ['Other cities', otherGarages],
+            ].map(([title, list]) =>
+              list.length ? (
+                <div key={title} className="garage-group">
+                  <h4>{title}</h4>
+                  {list.map((g) => (
+                    <label
+                      key={g.garage_id}
+                      className={'choice' + (form.garage_id === g.garage_id ? ' selected' : '')}
+                    >
+                      <input
+                        type="radio"
+                        name="garage"
+                        checked={form.garage_id === g.garage_id}
+                        onChange={() => set({ garage_id: g.garage_id })}
+                      />
+                      <div>
+                        <b>{g.name}</b>
+                        <div className="muted small">{g.city}</div>
+                      </div>
+                      <span className={'chip ' + (g.network ? 'chip-green' : 'chip-gray')}>
+                        {g.network ? '✓ Cashless' : 'Reimburse'}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              ) : null,
+            )}
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="step">
+            <h2>A few quick declarations</h2>
+            <div className="toggle-rows">
+              <Toggle
+                label="Did the driver have a valid licence?"
+                value={form.licence}
+                onChange={(v) => set({ licence: v })}
+                yes="Yes"
+                no="No"
+              />
+              <Toggle
+                label="Was alcohol or any intoxicant involved?"
+                value={form.alcohol}
+                onChange={(v) => set({ alcohol: v })}
+                yes="Yes"
+                no="No"
+              />
+              <Toggle
+                label="Was the car used commercially (taxi / goods)?"
+                value={form.commercial}
+                onChange={(v) => set({ commercial: v })}
+                yes="Yes"
+                no="No"
+              />
+            </div>
+            <label className="field">
+              What caused the damage?
+              <select value={form.cause} onChange={(e) => set({ cause: e.target.value })}>
+                {CAUSES.map((c) => (
+                  <option key={c} value={c}>
+                    {c.replace(/_/g, ' ')}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="step">
+            <h2>Repair estimate & documents</h2>
+            <h4>Estimate lines</h4>
+            {form.estimate.map((line, i) => (
+              <div key={i} className="estimate-row">
+                <input
+                  placeholder="Part (e.g. Front bumper)"
+                  value={line.item}
+                  onChange={(e) => updateLine(i, { item: e.target.value })}
+                />
+                <select
+                  value={line.part_type}
+                  onChange={(e) => updateLine(i, { part_type: e.target.value })}
+                >
+                  {PART_TYPES.map((p) => (
+                    <option key={p}>{p}</option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  placeholder="₹"
+                  value={line.amount_inr || ''}
+                  onChange={(e) => updateLine(i, { amount_inr: Number(e.target.value) || 0 })}
+                />
+                <button className="btn ghost danger" onClick={() => removeLine(i)}>
+                  ✕
+                </button>
+              </div>
+            ))}
+            <button className="btn ghost" onClick={addLine}>
+              + Add estimate line
+            </button>
+
+            <h4 style={{ marginTop: 24 }}>
+              Documents for {form.claim_type?.startsWith('a') ? 'an' : 'a'}{' '}
+              {form.claim_type || '…'} claim
+            </h4>
+            <p className="muted small">
+              Tick the ones you can attach right now — you can upload the rest later.
+            </p>
+            <div className="doc-checks">
+              {requiredDocs.map((d) => (
+                <label key={d} className="doc-check">
+                  <input
+                    type="checkbox"
+                    checked={form.documents.includes(d)}
+                    onChange={(e) =>
+                      set({
+                        documents: e.target.checked
+                          ? [...form.documents, d]
+                          : form.documents.filter((x) => x !== d),
+                      })
+                    }
+                  />
+                  {docLabel(d)}
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="wizard-nav">
+          <button className="btn ghost" onClick={step === 0 ? onCancel : () => setStep(step - 1)}>
+            {step === 0 ? 'Cancel' : '← Back'}
+          </button>
+          {step < 3 ? (
+            <button className="btn primary" disabled={!valid[step]} onClick={() => setStep(step + 1)}>
+              Next →
+            </button>
+          ) : (
+            <button className="btn primary" disabled={!valid[3] || submitting} onClick={submit}>
+              {submitting ? 'Submitting…' : 'Submit claim'}
+            </button>
+          )}
+        </div>
+      </div>
+    </main>
+  )
+
+  function addLine() {
+    set({ estimate: [...form.estimate, { item: '', part_type: 'metal', amount_inr: 0 }] })
+  }
+  function updateLine(i, patch) {
+    set({ estimate: form.estimate.map((l, j) => (j === i ? { ...l, ...patch } : l)) })
+  }
+  function removeLine(i) {
+    set({ estimate: form.estimate.filter((_, j) => j !== i) })
+  }
+}
+
+function Toggle({ label, value, onChange, yes, no }) {
+  return (
+    <div className="toggle-row">
+      <span>{label}</span>
+      <div className="toggle-buttons">
+        <button className={'btn tiny ' + (value ? 'primary' : 'ghost')} onClick={() => onChange(true)}>
+          {yes}
+        </button>
+        <button className={'btn tiny ' + (!value ? 'primary' : 'ghost')} onClick={() => onChange(false)}>
+          {no}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export function docLabel(d) {
+  return (
+    {
+      RC: 'Registration certificate (RC)',
+      DRIVING_LICENCE: 'Driving licence',
+      REPAIR_ESTIMATE: 'Repair estimate',
+      PHOTOS: 'Photos of the damage',
+      FIR: 'Police FIR copy',
+      BOTH_KEYS: 'Both car keys',
+    }[d] || d
+  )
+}
