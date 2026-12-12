@@ -35,6 +35,8 @@ public record ClaimDetail(
         LocalDateTime lastReminderAt,
         PolicyDto policy,
         GarageDto garage,
+        BreakdownDto breakdown,
+        List<String> notifications,
         List<String> allowedActions,
         LocalDateTime createdAt) {
 }

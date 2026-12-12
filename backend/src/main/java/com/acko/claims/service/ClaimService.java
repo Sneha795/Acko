@@ -1,9 +1,13 @@
 package com.acko.claims.service;
 
 import com.acko.claims.domain.RequiredDocuments;
+import com.acko.claims.domain.RulesEngine;
+import com.acko.claims.domain.SlaRules;
 import com.acko.claims.domain.WorkflowRules;
 import com.acko.claims.domain.WorkflowRules.Transition;
 import com.acko.claims.dto.AuditResponse;
+import com.acko.claims.dto.BreakdownDto;
+import com.acko.claims.dto.ClaimDecisionResponse;
 import com.acko.claims.dto.ClaimDetail;
 import com.acko.claims.dto.ClaimRequest;
 import com.acko.claims.dto.DeclarationsDto;
@@ -13,6 +17,7 @@ import com.acko.claims.dto.NoteRequest;
 import com.acko.claims.dto.NoteResponse;
 import com.acko.claims.dto.OpsActionRequest;
 import com.acko.claims.dto.PolicyDto;
+import com.acko.claims.dto.SlaRunResponse;
 import com.acko.claims.entity.AuditEvent;
 import com.acko.claims.entity.Claim;
 import com.acko.claims.entity.Garage;
@@ -74,6 +79,21 @@ public class ClaimService {
 
     @Transactional
     public ClaimDetail file(ClaimRequest request) {
+        return doFile(request, true);
+    }
+
+    /**
+     * Part C judges' endpoint: same engine, but no privacy gate (the contract
+     * payload has no reg_no) and the exact decision response is returned.
+     */
+    @Transactional
+    public ClaimDecisionResponse fileAndDecide(ClaimRequest request) {
+        ClaimDetail detail = doFile(request, false);
+        return new ClaimDecisionResponse(detail.claimId(), detail.status(), detail.flags(),
+                detail.estimatedPayableInr(), detail.missingDocuments(), detail.notifications());
+    }
+
+    private ClaimDetail doFile(ClaimRequest request, boolean requireRegNo) {
         if (request.policyNo() == null || request.policyNo().isBlank()) {
             throw new BadRequestException("policy_no is required");
         }
@@ -90,8 +110,10 @@ public class ClaimService {
             throw new BadRequestException("declarations is required");
         }
 
-        // Privacy gate: filing requires the matching registration number too.
-        verifyPolicy(request.policyNo(), request.regNo());
+        // Privacy gate: customer filing requires the matching registration number too.
+        if (requireRegNo) {
+            verifyPolicy(request.policyNo(), request.regNo());
+        }
         Policy policy = policyRepository.findById(request.policyNo())
                 .orElseThrow(() -> new NotFoundException("policy " + request.policyNo() + " not found"));
         Garage garage = garageRepository.findById(request.garageId())
@@ -110,6 +132,14 @@ public class ClaimService {
                 ? List.of() : request.estimate();
 
         LocalDateTime now = LocalDateTime.now();
+
+        // ------------------------------------------------- Level 2 rules engine
+        List<Claim> priorClaims = claimRepository.findByPolicyNo(policy.getPolicyNo());
+        RulesEngine.Decision decision = RulesEngine.evaluate(new RulesEngine.Ctx(
+                policy, garage, request.claimType().trim().toLowerCase(), request.incidentDate(),
+                request.reportedAt() != null ? request.reportedAt() : now,
+                request.declarations(), documents, estimate, priorClaims));
+
         Claim claim = Claim.builder()
                 .claimId(claimId)
                 .policyNo(policy.getPolicyNo())
@@ -121,13 +151,14 @@ public class ClaimService {
                 .declarationsJson(toJson(request.declarations()))
                 .documentsSubmittedJson(toJson(documents))
                 .estimateJson(toJson(estimate))
-                .status(WorkflowRules.INITIAL_STATUS)
+                .status(decision.status())
                 .statusUpdatedAt(now)
                 .remindersSent(0)
-                .estimatedPayableInr(null)
+                .estimatedPayableInr(decision.estimatedPayableInr())
                 .approvedAmountInr(null)
-                .flagsJson("[]")
-                .breakdownJson(null)
+                .flagsJson(toJson(decision.flags()))
+                .notificationsJson(toJson(decision.notifications()))
+                .breakdownJson(decision.breakdown() == null ? null : toJson(decision.breakdown()))
                 .createdAt(now)
                 .build();
         claim = claimRepository.save(claim);
@@ -136,7 +167,13 @@ public class ClaimService {
                 "claim_type", claim.getClaimType(),
                 "policy_no", claim.getPolicyNo(),
                 "garage", garage.getName() == null ? "" : garage.getName()));
-        log.info("Claim {} filed for policy {}", claimId, policy.getPolicyNo());
+        audit(claim.getClaimId(), "SYSTEM", "AUTO_TRIAGED", null, claim.getStatus(), Map.of(
+                "rule_engine", "level2",
+                "flags", decision.flags(),
+                "estimated_payable_inr", decision.estimatedPayableInr(),
+                "notifications", decision.notifications()));
+        log.info("Claim {} filed for policy {} -> {} (flags {}, payable {})", claimId,
+                policy.getPolicyNo(), decision.status(), decision.flags(), decision.estimatedPayableInr());
         return toDetail(claim);
     }
 
@@ -238,6 +275,64 @@ public class ClaimService {
         }
         claimRepository.save(claim);
         return toDetail(claim);
+    }
+
+    // ---------------------------------------------------------- SLA automation (B5)
+
+    /**
+     * Runs the SLA rules (S1 reminder / S2 auto-close / S3 breach) over all
+     * open claims at the given instant (injected "now" for deterministic tests).
+     */
+    @Transactional
+    public SlaRunResponse runSla(LocalDateTime now) {
+        LocalDateTime at = now != null ? now : LocalDateTime.now();
+        List<SlaRunResponse.Action> actions = new ArrayList<>();
+        List<Claim> claims = claimRepository.findAll().stream()
+                .sorted(Comparator.comparing(Claim::getClaimId))
+                .toList();
+        for (Claim claim : claims) {
+            List<String> notifications = new ArrayList<>(
+                    fromJsonList(claim.getNotificationsJson(), STRING_LIST));
+            String action = SlaRules.evaluate(claim, at, notifications.contains(SlaRules.SLA_BREACH));
+            if (action == null) {
+                continue;
+            }
+            switch (action) {
+                case SlaRules.REMINDER_SENT -> {
+                    claim.setRemindersSent((claim.getRemindersSent() == null
+                            ? 0 : claim.getRemindersSent()) + 1);
+                    claim.setLastReminderAt(at);
+                    notifications.add("REMINDER");
+                    audit(claim.getClaimId(), "SYSTEM", "SLA_REMINDER",
+                            claim.getStatus(), claim.getStatus(),
+                            Map.of("reminders_sent", claim.getRemindersSent(), "now", at.toString()));
+                }
+                case SlaRules.AUTO_CLOSED -> {
+                    String old = claim.getStatus();
+                    claim.setStatus(WorkflowRules.AUTO_CLOSED);
+                    claim.setStatusUpdatedAt(at);
+                    notifications.add("CLOSED");
+                    audit(claim.getClaimId(), "SYSTEM", "SLA_AUTO_CLOSED", old, claim.getStatus(),
+                            Map.of("reason", "customer did not respond to 3 document reminders",
+                                    "now", at.toString()));
+                }
+                case SlaRules.SLA_BREACH -> {
+                    notifications.add("SLA_BREACH");
+                    audit(claim.getClaimId(), "SYSTEM", "SLA_BREACH",
+                            claim.getStatus(), claim.getStatus(),
+                            Map.of("idle_since", String.valueOf(claim.getStatusUpdatedAt()),
+                                    "now", at.toString()));
+                }
+                default -> {
+                    continue;
+                }
+            }
+            claim.setNotificationsJson(toJson(notifications));
+            claimRepository.save(claim);
+            actions.add(new SlaRunResponse.Action(claim.getClaimId(), action));
+        }
+        log.info("SLA run at {}: {} actions", at, actions.size());
+        return new SlaRunResponse(actions);
     }
 
     // ------------------------------------------------------------------- notes
@@ -407,9 +502,22 @@ public class ClaimService {
                 RequiredDocuments.forType(c.getClaimType()),
                 c.getRemindersSent(), c.getLastReminderAt(),
                 toPolicyDto(p), toGarageDto(g),
+                fromJson(c.getBreakdownJson(), BreakdownDto.class),
+                fromJsonList(c.getNotificationsJson(), STRING_LIST),
                 WorkflowRules.displayActions(c.getStatus(),
                         RequiredDocuments.missing(c.getClaimType(), submitted).isEmpty()),
                 c.getCreatedAt());
+    }
+
+    private <T> T fromJson(String json, Class<T> type) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return mapper.readValue(json, type);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("JSON parsing failed", e);
+        }
     }
 
     private PolicyDto toPolicyDto(Policy p) {

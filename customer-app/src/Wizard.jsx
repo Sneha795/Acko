@@ -111,6 +111,12 @@ export default function Wizard({ policy, regNo, onCancel, onFiled }) {
           </p>
           <div className="result-status">
             <span className="badge st-blue">{result.status}</span>
+            {result.estimated_payable_inr != null && (
+              <p>
+                ✅ Estimated payout: <b>{money(result.estimated_payable_inr)}</b>
+                {result.breakdown?.deductible_inr ? ` (after ₹1,000 deductible and depreciation as per your policy)` : ''}
+              </p>
+            )}
             {docsMissing.length > 0 ? (
               <p>
                 ⚠️ We still need <b>{docsMissing.join(', ')}</b> — upload them from the claim page

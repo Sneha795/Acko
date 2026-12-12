@@ -1,7 +1,9 @@
 package com.acko.claims.web;
 
 import com.acko.claims.dto.AuditResponse;
+import com.acko.claims.dto.ClaimDecisionResponse;
 import com.acko.claims.dto.ClaimDetail;
+import com.acko.claims.dto.ClaimRequest;
 import com.acko.claims.dto.DocumentsRequest;
 import com.acko.claims.dto.NoteRequest;
 import com.acko.claims.dto.NoteResponse;
@@ -36,6 +38,16 @@ public class ClaimController {
     public List<ClaimDetail> list(@RequestParam(required = false) String status,
                                   @RequestParam(name = "policy_no", required = false) String policyNo) {
         return claimService.list(status, policyNo);
+    }
+
+    /**
+     * Part C exact contract: file a claim and get the automated decision.
+     * POST /api/claims →
+     * {claim_id, status, flags, estimated_payable_inr, missing_documents, notifications}.
+     */
+    @PostMapping("/claims")
+    public ClaimDecisionResponse decide(@RequestBody ClaimRequest request) {
+        return claimService.fileAndDecide(request);
     }
 
     @GetMapping("/claims/{claimId}")

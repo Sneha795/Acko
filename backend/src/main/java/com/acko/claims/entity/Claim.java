@@ -82,6 +82,10 @@ public class Claim {
     @Column(name = "breakdown", columnDefinition = "CLOB")
     private String breakdownJson;
 
+    /** Serialized JSON array of B4 notification type keys, e.g. ["ACK","APPROVED"]. */
+    @Column(name = "notifications", columnDefinition = "CLOB")
+    private String notificationsJson;
+
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 }

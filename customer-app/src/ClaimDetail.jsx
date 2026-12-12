@@ -81,9 +81,19 @@ export default function ClaimDetail({ claimId, onBack }) {
           <span className={'badge big ' + statusClass(claim.status)}>{statusLabel(claim.status)}</span>
           <div className="payout">
             <span className="muted small">
-              {claim.approved_amount_inr ? 'Payout' : 'Repair estimate'}
+              {claim.approved_amount_inr
+                ? 'Payout'
+                : claim.estimated_payable_inr != null
+                  ? 'Estimated payout'
+                  : 'Repair estimate'}
             </span>
-            <b>{claim.approved_amount_inr ? money(claim.approved_amount_inr) : money(gross(claim.estimate))}</b>
+            <b>
+              {claim.approved_amount_inr
+                ? money(claim.approved_amount_inr)
+                : claim.estimated_payable_inr != null
+                  ? money(claim.estimated_payable_inr)
+                  : money(gross(claim.estimate))}
+            </b>
           </div>
         </div>
       </div>
@@ -102,6 +112,50 @@ export default function ClaimDetail({ claimId, onBack }) {
       </div>
 
       <div className="detail-columns">
+        <div className="left-col">
+        <div className="card">
+          {claim.breakdown ? (
+            <>
+              <h3>Payout breakdown</h3>
+              <table className="bd-table">
+                <thead>
+                  <tr><th>Part</th><th>Type</th><th className="num">Cost</th><th className="num">Dep.</th><th className="num">Payable</th></tr>
+                </thead>
+                <tbody>
+                  {claim.breakdown.lines.map((l, i) => (
+                    <tr key={i}>
+                      <td>{l.item}</td>
+                      <td className="muted">{l.part_type}</td>
+                      <td className="num">{money(l.gross_inr)}</td>
+                      <td className="num">{l.depreciation_percent}%</td>
+                      <td className="num">{money(l.amount_inr)}</td>
+                    </tr>
+                  ))}
+                  <tr className="bd-total">
+                    <td colSpan={4}>
+                      {claim.breakdown.idv_cap_applied ? 'After IDV cap (' + money(claim.breakdown.idv_inr) + ')' : 'After depreciation'}
+                    </td>
+                    <td className="num">{money(claim.breakdown.after_depreciation_inr)}</td>
+                  </tr>
+                  <tr>
+                    <td colSpan={4} className="muted">Compulsory deductible</td>
+                    <td className="num">− {money(claim.breakdown.deductible_inr)}</td>
+                  </tr>
+                  <tr className="bd-total">
+                    <td colSpan={4}>Estimated payout {claim.breakdown.zero_dep_applied ? '(zero-dep add-on applied)' : ''}</td>
+                    <td className="num"><b>{money(claim.breakdown.payable_inr)}</b></td>
+                  </tr>
+                </tbody>
+              </table>
+            </>
+          ) : (
+            <h3>Repair estimate</h3>
+          )}
+          {claim.breakdown == null && (
+            <p className="muted">Total estimate {money(gross(claim.estimate))}. A payout estimate appears once the claim is assessed.</p>
+          )}
+        </div>
+
         <div className="card">
           <h3>Claim timeline</h3>
           <div className="timeline">
@@ -109,6 +163,7 @@ export default function ClaimDetail({ claimId, onBack }) {
               <TimelineEvent key={ev.id} ev={ev} />
             ))}
           </div>
+        </div>
         </div>
 
         <div>
@@ -184,7 +239,7 @@ function nextSteps(claim) {
       <>
         <b>✅ Approved</b>
         <p>
-          We'll pay {money(claim.approved_amount_inr)}.
+          We'll pay {money(claim.approved_amount_inr ?? claim.estimated_payable_inr)}.
           {claim.garage?.network
             ? ` Cashless repair at ${claim.garage.name} — just drop your car off.`
             : ' Pay the garage and we will reimburse you.'}
@@ -222,6 +277,10 @@ function TimelineEvent({ ev }) {
     STATUS_CHANGED: 'Status updated',
     DOCUMENTS_UPLOADED: 'Documents uploaded',
     NOTE_ADDED: 'New message',
+    AUTO_TRIAGED: 'Claim assessed',
+    SLA_REMINDER: 'Document reminder sent',
+    SLA_AUTO_CLOSED: 'Claim closed automatically',
+    SLA_BREACH: 'Escalated to our team',
   }[ev.action] || ev.action
   const detail =
     ev.action === 'STATUS_CHANGED'

@@ -175,6 +175,57 @@ export default function ClaimPanel({ claimId, onChanged, onClose }) {
             )}
           </div>
 
+          {claim.breakdown && (
+            <div className="card">
+              <h3>
+                Payout calculation{' '}
+                <span className="muted small">
+                  (estimated payable <b>{money(claim.estimated_payable_inr)}</b>
+                  {claim.approved_amount_inr ? <> · approved <b>{money(claim.approved_amount_inr)}</b></> : null}
+                  {claim.breakdown.zero_dep_applied ? ' · zero-dep add-on applied' : ''}
+                </span>
+              </h3>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th>Type</th>
+                    <th className="num">Gross</th>
+                    <th className="num">Dep. %</th>
+                    <th className="num">After dep.</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {claim.breakdown.lines?.map((l, i) => (
+                    <tr key={i}>
+                      <td>{l.item}</td>
+                      <td>{l.part_type}</td>
+                      <td className="num">{money(l.gross_inr)}</td>
+                      <td className="num">{l.depreciation_percent}%</td>
+                      <td className="num">{money(l.amount_inr)}</td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td colSpan={4} className="muted">
+                      {claim.breakdown.idv_cap_applied
+                        ? `IDV cap applied (${money(claim.breakdown.idv_inr)})`
+                        : 'After depreciation'}
+                    </td>
+                    <td className="num">{money(claim.breakdown.after_depreciation_inr)}</td>
+                  </tr>
+                  <tr>
+                    <td colSpan={4} className="muted">Compulsory deductible</td>
+                    <td className="num">− {money(claim.breakdown.deductible_inr)}</td>
+                  </tr>
+                  <tr>
+                    <td colSpan={4}><b>Estimated payable</b></td>
+                    <td className="num"><b>{money(claim.breakdown.payable_inr)}</b></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+
           <div className="card">
             <h3>Documents {missing.length > 0 ? `(${missing.length} missing)` : '(complete)'}</h3>
             <ul className="doc-list">
