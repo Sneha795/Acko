@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { api, money, dateTimeLabel, gross, statusClass } from './api'
 
+const TYPE_ICONS = { accident: '💥', theft: '🚨', flood: '🌊', glass: '🪟' }
+
 /** Server tells us which actions are relevant for the current status (allowed_actions). */
 const ACTIONS = {
   DOCS_PENDING: ['MOVE_TO_MANUAL_REVIEW', 'CLOSE'],
@@ -16,7 +18,7 @@ const NEEDS_AMOUNT = { APPROVE: true }
 const NEEDS_REASON = { REJECT: true, CLOSE: true }
 const RISKY = { REJECT: true, CLOSE: true }
 
-export default function ClaimPanel({ claimId, onChanged, onClose }) {
+export default function ClaimPanel({ claimId, onChanged, onClose, onOpenClaim }) {
   const [claim, setClaim] = useState(null)
   const [audit, setAudit] = useState([])
   const [notes, setNotes] = useState([])
@@ -127,6 +129,24 @@ export default function ClaimPanel({ claimId, onChanged, onClose }) {
                   </span>
                 )}
               </div>
+              {claim.related_claims?.length > 0 && (
+                <div className="related-claims">
+                  <p className="muted small">Previous claims behind these flags — click to open:</p>
+                  {claim.related_claims.map((r) => (
+                    <button key={r.claim_id + r.relation} className="related-claim" onClick={() => onOpenClaim(r.claim_id)}>
+                      <b>{r.claim_id}</b>
+                      <span>{TYPE_ICONS[r.claim_type] || '📄'} {r.claim_type}</span>
+                      <span className={'badge ' + statusClass(r.status)}>{r.status}</span>
+                      <span className="muted small">incident {dateTimeLabel(r.incident_date)}</span>
+                      {r.estimated_payable_inr != null && <span className="muted small">₹{r.estimated_payable_inr.toLocaleString('en-IN')}</span>}
+                      {r.days_apart != null && (
+                        <span className="chip chip-amber">{r.days_apart}d apart</span>
+                      )}
+                      <span className="muted small related-note">{r.relation}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

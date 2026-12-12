@@ -17,6 +17,7 @@ import com.acko.claims.dto.NoteRequest;
 import com.acko.claims.dto.NoteResponse;
 import com.acko.claims.dto.OpsActionRequest;
 import com.acko.claims.dto.PolicyDto;
+import com.acko.claims.dto.RelatedClaimDto;
 import com.acko.claims.dto.SlaRunResponse;
 import com.acko.claims.entity.AuditEvent;
 import com.acko.claims.entity.Claim;
@@ -32,6 +33,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -512,9 +514,60 @@ public class ClaimService {
                 toPolicyDto(p), toGarageDto(g),
                 fromJson(c.getBreakdownJson(), BreakdownDto.class),
                 fromJsonList(c.getNotificationsJson(), STRING_LIST),
+                relatedClaims(c, p),
                 WorkflowRules.displayActions(c.getStatus(),
                         RequiredDocuments.missing(c.getClaimType(), submitted).isEmpty()),
                 c.getCreatedAt());
+    }
+
+    /**
+     * Evidence behind the B2 flags — the actual previous claims that triggered
+     * them. Display-only; uses the exact same windows and exclusions as
+     * {@link RulesEngine} so the list can never disagree with the flag.
+     */
+    private List<RelatedClaimDto> relatedClaims(Claim c, Policy p) {
+        List<String> flags = fromJsonList(c.getFlagsJson(), STRING_LIST);
+        if (flags.isEmpty() || c.getIncidentDate() == null) {
+            return List.of();
+        }
+        List<Claim> prior = claimRepository.findByPolicyNo(c.getPolicyNo()).stream()
+                .filter(o -> !o.getClaimId().equals(c.getClaimId()))
+                .toList();
+        List<RelatedClaimDto> result = new ArrayList<>();
+
+        if (flags.contains("DUPLICATE_CLAIM")) {
+            for (Claim o : prior) {
+                if (RulesEngine.NOT_COUNTED.contains(o.getStatus()) || o.getIncidentDate() == null) {
+                    continue;
+                }
+                long gap = Math.abs(ChronoUnit.DAYS.between(o.getIncidentDate(), c.getIncidentDate()));
+                if (gap <= RulesEngine.DUPLICATE_WINDOW_DAYS) {
+                    result.add(new RelatedClaimDto(o.getClaimId(), o.getPolicyNo(), o.getClaimType(),
+                            o.getStatus(), o.getIncidentDate(), o.getReportedAt(),
+                            o.getEstimatedPayableInr(), (int) gap,
+                            "same policy, incident " + gap + (gap == 1 ? " day" : " days")
+                                    + " apart (duplicate window: "
+                                    + RulesEngine.DUPLICATE_WINDOW_DAYS + " days)"));
+                }
+            }
+        }
+
+        if (flags.contains("ZERO_DEP_EXHAUSTED") && p != null && p.getStartDate() != null) {
+            for (Claim o : prior) {
+                if (!RulesEngine.APPROVED_STATUSES.contains(o.getStatus())
+                        || o.getIncidentDate() == null
+                        || o.getIncidentDate().isBefore(p.getStartDate())
+                        || o.getIncidentDate().isAfter(p.getEndDate())) {
+                    continue;
+                }
+                result.add(new RelatedClaimDto(o.getClaimId(), o.getPolicyNo(), o.getClaimType(),
+                        o.getStatus(), o.getIncidentDate(), o.getReportedAt(),
+                        o.getEstimatedPayableInr(), null,
+                        "approved claim in this policy year (zero-dep quota: "
+                                + RulesEngine.ZERO_DEP_CLAIMS_PER_YEAR + ")"));
+            }
+        }
+        return result;
     }
 
     private <T> T fromJson(String json, Class<T> type) {

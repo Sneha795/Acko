@@ -131,6 +131,17 @@ body {
 
 .decl-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 
+.related-claims { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.related-claim {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: #fff; cursor: pointer; text-align: left; font-size: 12.5px;
+  transition: border-color 0.15s;
+}
+.related-claim:hover { border-color: var(--red); }
+.related-claim b { color: var(--ink); }
+.related-note { flex-basis: 100%; }
+
 .table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .table th { text-align: left; color: var(--muted); font-weight: 600; padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 12px; }
 .table td { padding: 6px 4px; border-bottom: 1px dashed var(--line); }

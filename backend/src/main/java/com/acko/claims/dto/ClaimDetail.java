@@ -37,6 +37,8 @@ public record ClaimDetail(
         GarageDto garage,
         BreakdownDto breakdown,
         List<String> notifications,
+        /** Previous claims that are the evidence behind the risk flags (display-only). */
+        List<RelatedClaimDto> relatedClaims,
         List<String> allowedActions,
         LocalDateTime createdAt) {
 }

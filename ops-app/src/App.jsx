@@ -209,7 +209,12 @@ export default function App() {
         </div>
 
         {selected ? (
-          <ClaimPanel claimId={selected} onChanged={refresh} onClose={() => setSelected(null)} />
+          <ClaimPanel
+            claimId={selected}
+            onChanged={refresh}
+            onClose={() => setSelected(null)}
+            onOpenClaim={(id) => setSelected(id)}
+          />
         ) : (
           <div className="panel-empty">
             <div className="card">
