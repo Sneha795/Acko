@@ -17,7 +17,7 @@ const TYPES = [
 
 const PART_TYPES = ['metal', 'plastic', 'glass', 'paint', 'fibreglass', 'labour']
 
-const CAUSES = [
+const ALL_CAUSES = [
   'collision',
   'fire',
   'flood',
@@ -28,7 +28,49 @@ const CAUSES = [
   'wear_and_tear',
 ]
 
-const STEP_LABELS = ['Incident', 'Garage', 'Details', 'Estimate & docs']
+/**
+ * The flow is driven by the claim type: only relevant questions are asked.
+ * A stolen vehicle is not at a garage and has no repair estimate yet, so a
+ * theft claim skips the garage and estimate steps entirely — it is paid
+ * against the vehicle's insured value. Driver-conduct questions (licence,
+ * alcohol, commercial use) are not asked when no driver was involved.
+ */
+const FLOWS = {
+  accident: {
+    steps: ['incident', 'garage', 'details', 'estimateDocs'],
+    toggles: ['licence', 'alcohol', 'commercial'],
+    causes: ALL_CAUSES,
+  },
+  glass: {
+    steps: ['incident', 'garage', 'details', 'estimateDocs'],
+    toggles: ['licence', 'alcohol'],
+    causes: ['glass', 'collision', 'fire'],
+  },
+  flood: {
+    steps: ['incident', 'garage', 'estimateDocs'],
+    toggles: [],
+    causes: ['flood'],
+  },
+  theft: {
+    steps: ['incident', 'docs'],
+    toggles: [],
+    causes: ['theft'],
+  },
+}
+
+const STEP_TITLES = {
+  incident: 'Incident',
+  garage: 'Garage',
+  details: 'Details',
+  estimateDocs: 'Estimate & docs',
+  docs: 'Documents',
+}
+
+const TOGGLES = {
+  licence: { key: 'licence', label: 'Did the driver have a valid licence?' },
+  alcohol: { key: 'alcohol', label: 'Was alcohol or any intoxicant involved?' },
+  commercial: { key: 'commercial', label: 'Was the car used commercially (taxi / goods)?' },
+}
 
 export default function Wizard({ policy, regNo, onCancel, onFiled }) {
   const [step, setStep] = useState(0)
@@ -56,16 +98,34 @@ export default function Wizard({ policy, regNo, onCancel, onFiled }) {
 
   const set = (patch) => setForm((f) => ({ ...f, ...patch }))
 
+  const flow = FLOWS[form.claim_type] || { steps: ['incident'], toggles: [], causes: ALL_CAUSES }
+  const steps = flow.steps
+  const kind = steps[Math.min(step, steps.length - 1)]
+  const isTheft = form.claim_type === 'theft'
+
   const requiredDocs = REQUIRED_DOCS[form.claim_type] || []
   const cityGarages = garages.filter((g) => g.city === policy.city)
   const otherGarages = garages.filter((g) => g.city !== policy.city)
 
-  const valid = [
-    !!form.claim_type && !!form.incident_date,
-    !!form.garage_id,
-    !!form.cause,
-    form.estimate.length > 0,
-  ]
+  const pickType = (t) => {
+    const f = FLOWS[t]
+    set({
+      claim_type: t,
+      documents: [],
+      cause: f.causes[0],
+      garage_id: f.steps.includes('garage') ? form.garage_id : '',
+      estimate: f.steps.includes('estimateDocs') ? form.estimate : [],
+    })
+    setStep(0)
+  }
+
+  const valid = {
+    incident: !!form.claim_type && !!form.incident_date,
+    garage: !!form.garage_id,
+    details: !!form.cause,
+    estimateDocs: form.estimate.length > 0 && form.estimate.every((l) => l.item.trim() && l.amount_inr > 0),
+    docs: true,
+  }
 
   const submit = async () => {
     setSubmitting(true)
@@ -79,7 +139,7 @@ export default function Wizard({ policy, regNo, onCancel, onFiled }) {
           claim_type: form.claim_type,
           incident_date: form.incident_date,
           reported_at: new Date().toISOString(),
-          garage_id: form.garage_id,
+          garage_id: form.garage_id || undefined,
           description: form.description,
           declarations: {
             driver_had_valid_licence: form.licence,
@@ -134,16 +194,18 @@ export default function Wizard({ policy, regNo, onCancel, onFiled }) {
     )
   }
 
+  const last = steps.length - 1
+
   return (
     <main className="wizard">
       <div className="progress">
-        {STEP_LABELS.map((label, i) => (
+        {steps.map((k, i) => (
           <div
-            key={label}
+            key={k}
             className={'progress-step' + (i === step ? ' active' : '') + (i < step ? ' done' : '')}
           >
             <span className="progress-dot">{i < step ? '✓' : i + 1}</span>
-            <span className="progress-label">{label}</span>
+            <span className="progress-label">{STEP_TITLES[k]}</span>
           </div>
         ))}
       </div>
@@ -156,7 +218,7 @@ export default function Wizard({ policy, regNo, onCancel, onFiled }) {
 
         {error && <div className="banner error">{error}</div>}
 
-        {step === 0 && (
+        {kind === 'incident' && (
           <div className="step">
             <h2>What happened?</h2>
             <div className="type-grid">
@@ -164,7 +226,7 @@ export default function Wizard({ policy, regNo, onCancel, onFiled }) {
                 <button
                   key={t.id}
                   className={'choice type-choice' + (form.claim_type === t.id ? ' selected' : '')}
-                  onClick={() => set({ claim_type: t.id, documents: [] })}
+                  onClick={() => pickType(t.id)}
                 >
                   <span className="type-icon">{t.icon}</span>
                   <b>{t.label}</b>
@@ -185,7 +247,11 @@ export default function Wizard({ policy, regNo, onCancel, onFiled }) {
               Describe what happened (a sentence is fine)
               <textarea
                 rows={3}
-                placeholder="e.g. Rear-ended at a signal near my house."
+                placeholder={
+                  isTheft
+                    ? 'e.g. Car stolen from the office parking lot around 6 pm.'
+                    : 'e.g. Rear-ended at a signal near my house.'
+                }
                 value={form.description}
                 onChange={(e) => set({ description: e.target.value })}
               />
@@ -193,7 +259,7 @@ export default function Wizard({ policy, regNo, onCancel, onFiled }) {
           </div>
         )}
 
-        {step === 1 && (
+        {kind === 'garage' && (
           <div className="step">
             <h2>Where will the vehicle be repaired?</h2>
             <p className="muted small">
@@ -232,78 +298,88 @@ export default function Wizard({ policy, regNo, onCancel, onFiled }) {
           </div>
         )}
 
-        {step === 2 && (
+        {kind === 'details' && (
           <div className="step">
             <h2>A few quick declarations</h2>
-            <div className="toggle-rows">
-              <Toggle
-                label="Did the driver have a valid licence?"
-                value={form.licence}
-                onChange={(v) => set({ licence: v })}
-                yes="Yes"
-                no="No"
-              />
-              <Toggle
-                label="Was alcohol or any intoxicant involved?"
-                value={form.alcohol}
-                onChange={(v) => set({ alcohol: v })}
-                yes="Yes"
-                no="No"
-              />
-              <Toggle
-                label="Was the car used commercially (taxi / goods)?"
-                value={form.commercial}
-                onChange={(v) => set({ commercial: v })}
-                yes="Yes"
-                no="No"
-              />
-            </div>
+            {flow.toggles.length === 0 ? (
+              <p className="muted">Nothing to declare for this claim type.</p>
+            ) : (
+              <div className="toggle-rows">
+                {flow.toggles.map((t) => (
+                  <Toggle
+                    key={t}
+                    label={TOGGLES[t].label}
+                    value={form[t]}
+                    onChange={(v) => set({ [t]: v })}
+                    yes="Yes"
+                    no="No"
+                  />
+                ))}
+              </div>
+            )}
             <label className="field">
               What caused the damage?
-              <select value={form.cause} onChange={(e) => set({ cause: e.target.value })}>
-                {CAUSES.map((c) => (
-                  <option key={c} value={c}>
-                    {c.replace(/_/g, ' ')}
-                  </option>
-                ))}
-              </select>
+              {flow.causes.length === 1 ? (
+                <input readOnly value={flow.causes[0].replace(/_/g, ' ')} />
+              ) : (
+                <select value={form.cause} onChange={(e) => set({ cause: e.target.value })}>
+                  {flow.causes.map((c) => (
+                    <option key={c} value={c}>
+                      {c.replace(/_/g, ' ')}
+                    </option>
+                  ))}
+                </select>
+              )}
             </label>
           </div>
         )}
 
-        {step === 3 && (
+        {(kind === 'estimateDocs' || kind === 'docs') && (
           <div className="step">
-            <h2>Repair estimate & documents</h2>
-            <h4>Estimate lines</h4>
-            {form.estimate.map((line, i) => (
-              <div key={i} className="estimate-row">
-                <input
-                  placeholder="Part (e.g. Front bumper)"
-                  value={line.item}
-                  onChange={(e) => updateLine(i, { item: e.target.value })}
-                />
-                <select
-                  value={line.part_type}
-                  onChange={(e) => updateLine(i, { part_type: e.target.value })}
-                >
-                  {PART_TYPES.map((p) => (
-                    <option key={p}>{p}</option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  placeholder="₹"
-                  value={line.amount_inr || ''}
-                  onChange={(e) => updateLine(i, { amount_inr: Number(e.target.value) || 0 })}
-                />
-                <button className="btn ghost danger" onClick={() => removeLine(i)}>
-                  ✕
+            {kind === 'estimateDocs' ? (
+              <>
+                <h2>Repair estimate & documents</h2>
+                <h4>Estimate lines</h4>
+                {form.estimate.map((line, i) => (
+                  <div key={i} className="estimate-row">
+                    <input
+                      placeholder="Part (e.g. Front bumper)"
+                      value={line.item}
+                      onChange={(e) => updateLine(i, { item: e.target.value })}
+                    />
+                    <select
+                      value={line.part_type}
+                      onChange={(e) => updateLine(i, { part_type: e.target.value })}
+                    >
+                      {PART_TYPES.map((p) => (
+                        <option key={p}>{p}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      placeholder="₹"
+                      value={line.amount_inr || ''}
+                      onChange={(e) => updateLine(i, { amount_inr: Number(e.target.value) || 0 })}
+                    />
+                    <button className="btn ghost danger" onClick={() => removeLine(i)}>
+                      ✕
+                    </button>
+                  </div>
+                ))}
+                <button className="btn ghost" onClick={addLine}>
+                  + Add estimate line
                 </button>
-              </div>
-            ))}
-            <button className="btn ghost" onClick={addLine}>
-              + Add estimate line
-            </button>
+              </>
+            ) : (
+              <>
+                <h2>Documents for your theft claim</h2>
+                <p className="muted small">
+                  A stolen vehicle is a total-loss claim — it is paid against your vehicle's
+                  insured value of <b>{money(policy.idv_inr)}</b>, so no repair estimate is
+                  needed.
+                </p>
+              </>
+            )}
 
             <h4 style={{ marginTop: 24 }}>
               Documents for {form.claim_type?.startsWith('a') ? 'an' : 'a'}{' '}
@@ -337,12 +413,12 @@ export default function Wizard({ policy, regNo, onCancel, onFiled }) {
           <button className="btn ghost" onClick={step === 0 ? onCancel : () => setStep(step - 1)}>
             {step === 0 ? 'Cancel' : '← Back'}
           </button>
-          {step < 3 ? (
-            <button className="btn primary" disabled={!valid[step]} onClick={() => setStep(step + 1)}>
+          {step < last ? (
+            <button className="btn primary" disabled={!valid[kind]} onClick={() => setStep(step + 1)}>
               Next →
             </button>
           ) : (
-            <button className="btn primary" disabled={!valid[3] || submitting} onClick={submit}>
+            <button className="btn primary" disabled={!valid[kind] || submitting} onClick={submit}>
               {submitting ? 'Submitting…' : 'Submit claim'}
             </button>
           )}

@@ -98,7 +98,8 @@ export default function App() {
       return hay.includes(q)
     })
     // sort within + across the whole list
-    const value = (c) => (c.approved_amount_inr ?? gross(c.estimate))
+    const value = (c) => (c.approved_amount_inr
+      ?? (c.estimate?.length > 0 ? gross(c.estimate) : c.estimated_payable_inr))
     list = [...list].sort((a, b) => {
       if (sortBy === 'SLA') return urgency(b).score - urgency(a).score
       if (sortBy === 'VALUE') return value(b) - value(a)
@@ -231,7 +232,8 @@ function sortByLabel(s) {
 
 function ClaimRow({ claim, selected, onSelect }) {
   const u = urgency(claim)
-  const value = claim.approved_amount_inr ?? gross(claim.estimate)
+  const value = claim.approved_amount_inr
+    ?? (claim.estimate?.length > 0 ? gross(claim.estimate) : claim.estimated_payable_inr)
   const flags = claim.flags || []
   return (
     <button

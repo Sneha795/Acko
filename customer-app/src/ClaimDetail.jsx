@@ -73,8 +73,10 @@ export default function ClaimDetail({ claimId, onBack }) {
           <div className="claim-id">{claim.claim_id}</div>
           <h1>{claim.claim_type[0].toUpperCase() + claim.claim_type.slice(1)} claim</h1>
           <p className="muted">
-            Incident on {dateTimeLabel(claim.incident_date)} · {claim.garage?.name}
-            {claim.garage?.network ? ' (cashless)' : ' (reimbursement)'}
+            Incident on {dateTimeLabel(claim.incident_date)}
+            {claim.garage && (
+              <> · {claim.garage.name}{claim.garage.network ? ' (cashless)' : ' (reimbursement)'}</>
+            )}
           </p>
         </div>
         <div className="hero-right">
@@ -240,9 +242,11 @@ function nextSteps(claim) {
         <b>✅ Approved</b>
         <p>
           We'll pay {money(claim.approved_amount_inr ?? claim.estimated_payable_inr)}.
-          {claim.garage?.network
-            ? ` Cashless repair at ${claim.garage.name} — just drop your car off.`
-            : ' Pay the garage and we will reimburse you.'}
+          {claim.garage
+            ? claim.garage.network
+              ? ` Cashless repair at ${claim.garage.name} — just drop your car off.`
+              : ' Pay the garage and we will reimburse you.'
+            : ' The payout will be transferred to your bank account.'}
         </p>
       </>
     )

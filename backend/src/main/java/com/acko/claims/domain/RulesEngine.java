@@ -87,10 +87,14 @@ public final class RulesEngine {
         List<String> missing = RequiredDocuments.missing(ctx.claimType(), ctx.documentsSubmitted());
 
         // ---------------------------------------------------------- B2 flags
-        boolean exclusion = Boolean.TRUE.equals(decl.alcoholInvolved())
-                || !Boolean.TRUE.equals(decl.driverHadValidLicence())
-                || Boolean.TRUE.equals(decl.commercialUse())
-                || (decl.cause() != null && EXCLUDED_CAUSES.contains(decl.cause().toLowerCase()));
+        boolean theft = ctx.claimType() != null && ctx.claimType().equalsIgnoreCase("theft");
+        // Driver-conduct declarations (licence / alcohol / commercial use) only
+        // apply when a driver was involved — never to a stolen-vehicle claim.
+        boolean exclusion = (decl.cause() != null && EXCLUDED_CAUSES.contains(decl.cause().toLowerCase()))
+                || (!theft
+                    && (Boolean.TRUE.equals(decl.alcoholInvolved())
+                        || !Boolean.TRUE.equals(decl.driverHadValidLicence())
+                        || Boolean.TRUE.equals(decl.commercialUse())));
 
         boolean policyActive = ctx.incidentDate() != null && policy != null
                 && !ctx.incidentDate().isBefore(policy.getStartDate())
@@ -133,13 +137,8 @@ public final class RulesEngine {
         boolean zeroDepApplies = hasZeroDep && approvedThisYear < ZERO_DEP_CLAIMS_PER_YEAR;
         boolean zeroDepExhausted = hasZeroDep && !zeroDepApplies;
 
-        // ---------------------------------------------------------- payout (M-rules)
-        BreakdownDto breakdown = exclusion || !policyActive
-                ? null
-                : PayoutEngine.compute(policy, ctx.incidentDate(), ctx.estimate(), zeroDepApplies);
-        int payable = breakdown == null ? 0 : breakdown.payableInr();
-
-        boolean totalLoss = ctx.claimType() != null && ctx.claimType().equalsIgnoreCase("theft");
+        // ------------------------------------------------- total loss (R4 input)
+        boolean totalLoss = theft;
         if (ctx.estimate() != null) {
             for (EstimateLineDto l : ctx.estimate()) {
                 if ("total".equalsIgnoreCase(l.partType() == null ? "" : l.partType())) {
@@ -147,6 +146,19 @@ public final class RulesEngine {
                 }
             }
         }
+
+        // ---------------------------------------------------------- payout (M-rules)
+        // A stolen vehicle is a total loss: with no garage estimate available,
+        // the claim amount is the insured declared value of the vehicle.
+        List<EstimateLineDto> estimate = ctx.estimate();
+        if (totalLoss && (estimate == null || estimate.isEmpty())
+                && policy != null && policy.getIdvInr() != null) {
+            estimate = List.of(new EstimateLineDto("Vehicle (total loss)", "total", policy.getIdvInr()));
+        }
+        BreakdownDto breakdown = exclusion || !policyActive
+                ? null
+                : PayoutEngine.compute(policy, ctx.incidentDate(), estimate, zeroDepApplies);
+        int payable = breakdown == null ? 0 : breakdown.payableInr();
 
         boolean highValue = payable >= HIGH_VALUE_THRESHOLD_INR;
         int ncbStake = policy == null ? 0

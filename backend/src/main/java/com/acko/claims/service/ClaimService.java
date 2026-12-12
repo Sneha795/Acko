@@ -103,7 +103,10 @@ public class ClaimService {
         if (request.incidentDate() == null) {
             throw new BadRequestException("incident_date is required");
         }
-        if (request.garageId() == null || request.garageId().isBlank()) {
+        boolean theft = "theft".equalsIgnoreCase(request.claimType().trim());
+        // A stolen vehicle is not at a garage yet — garage_id is only required
+        // for repair-type claims.
+        if (!theft && (request.garageId() == null || request.garageId().isBlank())) {
             throw new BadRequestException("garage_id is required");
         }
         if (request.declarations() == null) {
@@ -116,8 +119,11 @@ public class ClaimService {
         }
         Policy policy = policyRepository.findById(request.policyNo())
                 .orElseThrow(() -> new NotFoundException("policy " + request.policyNo() + " not found"));
-        Garage garage = garageRepository.findById(request.garageId())
-                .orElseThrow(() -> new NotFoundException("garage " + request.garageId() + " not found"));
+        Garage garage = (request.garageId() == null || request.garageId().isBlank())
+                ? null
+                : garageRepository.findById(request.garageId())
+                        .orElseThrow(() -> new NotFoundException(
+                                "garage " + request.garageId() + " not found"));
 
         String claimId = (request.claimId() != null && !request.claimId().isBlank())
                 ? request.claimId()
@@ -143,7 +149,7 @@ public class ClaimService {
         Claim claim = Claim.builder()
                 .claimId(claimId)
                 .policyNo(policy.getPolicyNo())
-                .garageId(garage.getGarageId())
+                .garageId(garage == null ? null : garage.getGarageId())
                 .claimType(request.claimType().trim().toLowerCase())
                 .incidentDate(request.incidentDate())
                 .reportedAt(request.reportedAt() != null ? request.reportedAt() : now)
@@ -166,7 +172,7 @@ public class ClaimService {
         audit(claim.getClaimId(), "CUSTOMER", "CLAIM_FILED", null, claim.getStatus(), Map.of(
                 "claim_type", claim.getClaimType(),
                 "policy_no", claim.getPolicyNo(),
-                "garage", garage.getName() == null ? "" : garage.getName()));
+                "garage", garage == null || garage.getName() == null ? "" : garage.getName()));
         audit(claim.getClaimId(), "SYSTEM", "AUTO_TRIAGED", null, claim.getStatus(), Map.of(
                 "rule_engine", "level2",
                 "flags", decision.flags(),
@@ -481,7 +487,9 @@ public class ClaimService {
     private ClaimDetail toDetail(Claim c) {
         List<String> submitted = fromJsonList(c.getDocumentsSubmittedJson(), STRING_LIST);
         Policy p = policyRepository.findById(c.getPolicyNo()).orElse(null);
-        Garage g = garageRepository.findById(c.getGarageId()).orElse(null);
+        Garage g = (c.getGarageId() == null || c.getGarageId().isBlank())
+                ? null
+                : garageRepository.findById(c.getGarageId()).orElse(null);
         DeclarationsDto declarations = null;
         if (c.getDeclarationsJson() != null && !c.getDeclarationsJson().isBlank()) {
             try {

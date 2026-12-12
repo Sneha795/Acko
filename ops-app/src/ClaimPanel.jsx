@@ -144,14 +144,19 @@ export default function ClaimPanel({ claimId, onChanged, onClose }) {
                 commercial {claim.declarations?.commercial_use ? '✗ yes' : '✓ no'}
               </span>
               <span className="chip chip-gray">cause: {claim.declarations?.cause}</span>
-              <span className="chip chip-gray">
-                garage: {claim.garage?.name} {claim.garage?.network ? '(cashless)' : '(non-network)'}
-              </span>
+              {claim.garage ? (
+                <span className="chip chip-gray">
+                  garage: {claim.garage.name} {claim.garage.network ? '(cashless)' : '(non-network)'}
+                </span>
+              ) : (
+                <span className="chip chip-gray">no garage — total-loss claim</span>
+              )}
             </div>
           </div>
 
-          <div className="card">
-            <h3>Estimate (gross {money(gross(claim.estimate))})</h3>
+          {claim.estimate?.length > 0 && (
+            <div className="card">
+              <h3>Estimate (gross {money(gross(claim.estimate))})</h3>
             <table className="table">
               <thead>
                 <tr>
@@ -174,6 +179,7 @@ export default function ClaimPanel({ claimId, onChanged, onClose }) {
               <p className="approved-line">Approved: <b>{money(claim.approved_amount_inr)}</b></p>
             )}
           </div>
+          )}
 
           {claim.breakdown && (
             <div className="card">
