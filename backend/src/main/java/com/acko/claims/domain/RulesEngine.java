@@ -78,6 +78,44 @@ public final class RulesEngine {
     private RulesEngine() {
     }
 
+    /**
+     * Approved claims of this policy inside the policy year containing the
+     * incident date — the claims that consume the zero-dep quota.
+     */
+    public static long approvedThisYear(Policy policy, List<Claim> priorClaims, LocalDate incidentDate) {
+        long count = 0;
+        if (incidentDate == null || policy == null || policy.getStartDate() == null
+                || priorClaims == null) {
+            return 0;
+        }
+        for (Claim other : priorClaims) {
+            if (!APPROVED_STATUSES.contains(other.getStatus()) || other.getIncidentDate() == null) {
+                continue;
+            }
+            boolean inYear = !other.getIncidentDate().isBefore(policy.getStartDate())
+                    && !other.getIncidentDate().isAfter(policy.getEndDate());
+            if (inYear) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** True while the zero-dep add-on still covers this claim (quota not exhausted). */
+    public static boolean zeroDepApplies(Policy policy, List<Claim> priorClaims, LocalDate incidentDate) {
+        return policy != null && Boolean.TRUE.equals(policy.getZeroDepAddon())
+                && approvedThisYear(policy, priorClaims, incidentDate) < ZERO_DEP_CLAIMS_PER_YEAR;
+    }
+
+    /** The NCB discount the customer would lose at renewal if this claim is paid. */
+    public static int ncbStake(Policy policy) {
+        if (policy == null) {
+            return 0;
+        }
+        return (policy.getNcbPercent() == null ? 0 : policy.getNcbPercent())
+                * (policy.getBaseOdPremiumInr() == null ? 0 : policy.getBaseOdPremiumInr()) / 100;
+    }
+
     public static Decision evaluate(Ctx ctx) {
         Policy policy = ctx.policy();
         DeclarationsDto decl = ctx.declarations() == null
@@ -119,22 +157,9 @@ public final class RulesEngine {
             }
         }
 
-        long approvedThisYear = 0;
-        if (ctx.incidentDate() != null && policy != null && policy.getStartDate() != null) {
-            for (Claim other : ctx.priorClaims() == null ? List.<Claim>of() : ctx.priorClaims()) {
-                if (!APPROVED_STATUSES.contains(other.getStatus())
-                        || other.getIncidentDate() == null) {
-                    continue;
-                }
-                boolean inYear = !other.getIncidentDate().isBefore(policy.getStartDate())
-                        && !other.getIncidentDate().isAfter(policy.getEndDate());
-                if (inYear) {
-                    approvedThisYear++;
-                }
-            }
-        }
+        long approvedThisYear = approvedThisYear(policy, ctx.priorClaims(), ctx.incidentDate());
         boolean hasZeroDep = policy != null && Boolean.TRUE.equals(policy.getZeroDepAddon());
-        boolean zeroDepApplies = hasZeroDep && approvedThisYear < ZERO_DEP_CLAIMS_PER_YEAR;
+        boolean zeroDepApplies = zeroDepApplies(policy, ctx.priorClaims(), ctx.incidentDate());
         boolean zeroDepExhausted = hasZeroDep && !zeroDepApplies;
 
         // ------------------------------------------------- total loss (R4 input)
@@ -161,14 +186,12 @@ public final class RulesEngine {
         int payable = breakdown == null ? 0 : breakdown.payableInr();
 
         boolean highValue = payable >= HIGH_VALUE_THRESHOLD_INR;
-        int ncbStake = policy == null ? 0
-                : (policy.getNcbPercent() == null ? 0 : policy.getNcbPercent())
-                  * (policy.getBaseOdPremiumInr() == null ? 0 : policy.getBaseOdPremiumInr()) / 100;
+        int stake = ncbStake(policy);
         // The NCB advisory is only triggered once triage reaches R6 — an
         // excluded or doc-incomplete claim has no NCB decision to advise.
         boolean reachesNcbRule = !exclusion && policyActive && missing.isEmpty()
                 && !totalLoss && !highValue;
-        boolean ncbAdvisory = reachesNcbRule && ncbStake > 0 && payable < ncbStake;
+        boolean ncbAdvisory = reachesNcbRule && stake > 0 && payable < stake;
 
         // All triggered flags are kept (B2), in a stable order.
         List<String> flags = new ArrayList<>();

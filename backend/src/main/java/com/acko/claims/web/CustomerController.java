@@ -4,6 +4,8 @@ import com.acko.claims.dto.ClaimDetail;
 import com.acko.claims.dto.ClaimRequest;
 import com.acko.claims.dto.GarageDto;
 import com.acko.claims.dto.PolicyDto;
+import com.acko.claims.dto.SimulateRequest;
+import com.acko.claims.dto.SimulationResponse;
 import com.acko.claims.dto.VerifyRequest;
 import com.acko.claims.service.BadRequestException;
 import com.acko.claims.service.ClaimService;
@@ -44,6 +46,16 @@ public class CustomerController {
     @PostMapping("/customer/claims")
     public ClaimDetail file(@RequestBody ClaimRequest request) {
         return claimService.file(request);
+    }
+
+    /**
+     * Pre-submission financial simulator: compares claiming (estimated payout
+     * after depreciation/deductible, minus the NCB that a paid claim resets)
+     * against paying for the repairs yourself. Same privacy gate as filing.
+     */
+    @PostMapping("/customer/simulate")
+    public SimulationResponse simulate(@RequestBody SimulateRequest request) {
+        return claimService.simulate(request);
     }
 
     /** All claims on a policy — requires the matching reg_no (privacy gate). */

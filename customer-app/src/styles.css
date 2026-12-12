@@ -166,6 +166,16 @@ body {
 .bd-table tr.bd-total td { border-bottom: none; font-weight: 600; }
 .bd-table tr.bd-total:last-child td { color: var(--green); border-top: 1px solid var(--line); }
 
+.sim-card { margin-top: 20px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: #f8fafc; }
+.sim-card h4 { margin-bottom: 6px; }
+.sim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+.sim-col { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.sim-col > b { font-size: 13px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); }
+.sim-net { margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 14px; }
+.sim-verdict { padding: 10px 12px; border-radius: 8px; font-size: 14px; background: #eef2f7; }
+.sim-verdict.good { background: #e6f6ec; color: #1a7f37; }
+.sim-verdict.bad { background: #fdf3e7; color: #9a6700; }
+
 .timeline { position: relative; padding-left: 6px; }
 .tl-event { display: flex; gap: 12px; padding-bottom: 18px; position: relative; }
 .tl-event::before { content: ''; position: absolute; left: 5px; top: 14px; bottom: 0; width: 2px; background: var(--line); }

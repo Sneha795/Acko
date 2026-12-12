@@ -1,5 +1,6 @@
 package com.acko.claims.service;
 
+import com.acko.claims.domain.PayoutEngine;
 import com.acko.claims.domain.RequiredDocuments;
 import com.acko.claims.domain.RulesEngine;
 import com.acko.claims.domain.SlaRules;
@@ -18,6 +19,8 @@ import com.acko.claims.dto.NoteResponse;
 import com.acko.claims.dto.OpsActionRequest;
 import com.acko.claims.dto.PolicyDto;
 import com.acko.claims.dto.RelatedClaimDto;
+import com.acko.claims.dto.SimulateRequest;
+import com.acko.claims.dto.SimulationResponse;
 import com.acko.claims.dto.SlaRunResponse;
 import com.acko.claims.entity.AuditEvent;
 import com.acko.claims.entity.Claim;
@@ -283,6 +286,45 @@ public class ClaimService {
         }
         claimRepository.save(claim);
         return toDetail(claim);
+    }
+
+    // ------------------------------------------------------- financial simulator
+
+    /**
+     * Pre-submission "claim vs pay yourself" comparison. Reuses the exact
+     * payout engine and NCB logic the rules engine uses, so the numbers can
+     * never disagree with the eventual triage. Advice only — filing this
+     * endpoint never changes any claim state.
+     */
+    @Transactional(readOnly = true)
+    public SimulationResponse simulate(SimulateRequest request) {
+        verifyPolicy(request.policyNo(), request.regNo()); // same privacy gate as filing
+        if (!RequiredDocuments.isSupported(request.claimType())) {
+            throw new BadRequestException("claim_type must be one of " + RequiredDocuments.supportedTypes());
+        }
+        if (request.incidentDate() == null) {
+            throw new BadRequestException("incident_date is required");
+        }
+        Policy policy = policyRepository.findById(request.policyNo())
+                .orElseThrow(() -> new NotFoundException("policy " + request.policyNo() + " not found"));
+        List<Claim> priorClaims = claimRepository.findByPolicyNo(policy.getPolicyNo());
+
+        boolean zeroDep = RulesEngine.zeroDepApplies(policy, priorClaims, request.incidentDate());
+        BreakdownDto breakdown = PayoutEngine.compute(policy, request.incidentDate(),
+                request.estimate() == null ? List.of() : request.estimate(), zeroDep);
+        int stake = RulesEngine.ncbStake(policy);
+        int net = breakdown.payableInr() - stake;
+        String recommendation = net > 0 ? "CLAIM" : net < 0 ? "PAY_YOURSELF" : "NEUTRAL";
+        return new SimulationResponse(
+                breakdown.grossInr(),
+                breakdown.totalDepreciationInr(),
+                breakdown.deductibleInr(),
+                breakdown.payableInr(),
+                breakdown.zeroDepApplied(),
+                policy.getNcbPercent() == null ? 0 : policy.getNcbPercent(),
+                stake,
+                net,
+                recommendation);
     }
 
     // ---------------------------------------------------------- SLA automation (B5)

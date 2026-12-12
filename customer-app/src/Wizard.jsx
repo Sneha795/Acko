@@ -91,6 +91,32 @@ export default function Wizard({ policy, regNo, onCancel, onFiled }) {
     estimate: [],
     documents: [],
   })
+  const [sim, setSim] = useState(null)
+
+  // Pre-submission financial simulator: recompute (debounced) whenever the
+  // estimate changes. Uses the same backend payout + NCB logic as triage.
+  useEffect(() => {
+    const lines = form.estimate.filter((l) => l.item.trim() && l.amount_inr > 0)
+    if (!form.claim_type || form.claim_type === 'theft' || lines.length === 0) {
+      setSim(null)
+      return
+    }
+    const t = setTimeout(() => {
+      api('/api/customer/simulate', {
+        method: 'POST',
+        body: JSON.stringify({
+          policy_no: policy.policy_no,
+          reg_no: regNo,
+          claim_type: form.claim_type,
+          incident_date: form.incident_date,
+          estimate: lines,
+        }),
+      })
+        .then(setSim)
+        .catch(() => setSim(null))
+    }, 600)
+    return () => clearTimeout(t)
+  }, [form.estimate, form.incident_date, form.claim_type])
 
   useEffect(() => {
     api('/api/garages').then(setGarages).catch((e) => setError(e.message))
@@ -369,6 +395,60 @@ export default function Wizard({ policy, regNo, onCancel, onFiled }) {
                 <button className="btn ghost" onClick={addLine}>
                   + Add estimate line
                 </button>
+
+                {sim && (
+                  <div className="sim-card">
+                    <h4>💰 Should you claim, or pay yourself?</h4>
+                    <p className="muted small">
+                      Your repair costs {money(sim.repair_cost_inr)}. Here's how claiming compares —
+                      a paid claim resets your No-Claim Bonus for next year.
+                    </p>
+                    <div className="sim-grid">
+                      <div className="sim-col">
+                        <b>If you claim</b>
+                        <div>Insurance pays <b>{money(sim.estimated_payout_inr)}</b></div>
+                        <div className="muted small">
+                          after depreciation −{money(sim.total_depreciation_inr)} · deductible −{money(sim.deductible_inr)}
+                          {sim.zero_dep_applied ? ' · zero-dep add-on applied' : ''}
+                        </div>
+                        <div className="muted small">
+                          you still pay the rest: {money(Math.max(0, sim.repair_cost_inr - sim.estimated_payout_inr))}
+                        </div>
+                        <div className="muted small">
+                          NCB resets: +{money(sim.ncb_stake_inr)} on next year's premium
+                        </div>
+                        <div className="sim-net">
+                          net benefit of claiming <b>{money(sim.net_benefit_of_claiming_inr)}</b>
+                        </div>
+                      </div>
+                      <div className="sim-col">
+                        <b>If you pay yourself</b>
+                        <div>You pay <b>{money(sim.repair_cost_inr)}</b></div>
+                        <div className="muted small">
+                          the full repair bill out of pocket
+                        </div>
+                        <div className="muted small">
+                          you keep your {sim.ncb_percent}% NCB — {money(sim.ncb_stake_inr)} saved next year
+                        </div>
+                      </div>
+                    </div>
+                    <div className={'sim-verdict ' + (sim.recommendation === 'CLAIM' ? 'good' : sim.recommendation === 'PAY_YOURSELF' ? 'bad' : '')}>
+                      {sim.recommendation === 'CLAIM' && (
+                        <>👍 Claiming works out better for you — you come out {money(sim.net_benefit_of_claiming_inr)} ahead of paying yourself.</>
+                      )}
+                      {sim.recommendation === 'PAY_YOURSELF' && (
+                        <>🤔 Paying yourself saves you about {money(-sim.net_benefit_of_claiming_inr)} — claiming would cost more in lost NCB than it pays.</>
+                      )}
+                      {sim.recommendation === 'NEUTRAL' && (
+                        <>⚖️ It's about even either way — the payout roughly equals the NCB you'd lose.</>
+                      )}
+                    </div>
+                    <p className="muted small">
+                      An estimate to help you decide — the final call is yours, and claiming is always
+                      your right under the policy. Actual settlement may vary after review.
+                    </p>
+                  </div>
+                )}
               </>
             ) : (
               <>
